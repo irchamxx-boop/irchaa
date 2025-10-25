@@ -1,0 +1,743 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Wedding of Avifah & Gafur</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, collection, query, orderBy, onSnapshot, addDoc, setDoc, serverTimestamp, getDocs, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Atur tingkat log untuk debugging Firestore
+        setLogLevel('Debug');
+
+        // Global Variables from Canvas Environment (MANDATORY USE)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db = null;
+        let auth = null;
+        let userId = null;
+
+        /**
+         * Initialize Firebase and Authenticate User
+         */
+        window.initFirebase = async () => {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                // Sign in using custom token or anonymously
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                // Get user ID
+                userId = auth.currentUser?.uid || crypto.randomUUID();
+                console.log("Firebase initialized and authenticated. User ID:", userId);
+
+                // Start data listeners after auth is ready
+                window.setupFirestoreListeners();
+
+            } catch (error) {
+                console.error("Error initializing Firebase or Auth:", error);
+                // Optionally display a user-friendly error message on the page
+                document.getElementById('greetings-list').innerHTML = `<p class="text-red-500 text-center">Gagal memuat data ucapan. Silakan coba lagi.</p>`;
+            }
+        };
+
+        /**
+         * Setup Real-time Firestore Listeners (RSVP/Greetings)
+         */
+        window.setupFirestoreListeners = () => {
+            if (!db || !userId) {
+                console.warn("Database or User ID not available yet.");
+                return;
+            }
+
+            // Path for public wedding greetings (visible to all users)
+            const collectionPath = `/artifacts/${appId}/public/data/wedding_greetings`;
+            const greetingsColRef = collection(db, collectionPath);
+            
+            // Query: Get all greetings, ordered by timestamp (newest first)
+            // NOTE: Firestore requires an index for orderBy. To ensure compilation, we sort in JS.
+            const q = query(greetingsColRef);
+
+            const unsubscribe = onSnapshot(q, (snapshot) => {
+                const greetings = [];
+                snapshot.forEach(doc => {
+                    greetings.push({ id: doc.id, ...doc.data() });
+                });
+
+                // Sort the greetings by timestamp descending (newest first) in JavaScript
+                greetings.sort((a, b) => {
+                    const timeA = a.timestamp?.toMillis() || 0;
+                    const timeB = b.timestamp?.toMillis() || 0;
+                    return timeB - timeA;
+                });
+
+                window.renderGreetings(greetings);
+            }, (error) => {
+                console.error("Error listening to greetings:", error);
+                document.getElementById('greetings-list').innerHTML = `<p class="text-red-500 text-center">Gagal memuat ucapan: ${error.message}</p>`;
+            });
+
+            // Clean up listener when the window unloads (not strictly necessary in this context but good practice)
+            window.addEventListener('beforeunload', unsubscribe);
+        };
+        
+        /**
+         * Handle Form Submission for RSVP/Greeting
+         */
+        window.submitGreeting = async (event) => {
+            event.preventDefault();
+            
+            if (!db) {
+                console.error("Database not initialized.");
+                return;
+            }
+
+            const form = event.target;
+            const name = form.elements.name.value.trim();
+            const greeting = form.elements.greeting.value.trim();
+            const attendance = form.elements.attendance.value; // 'hadir' or 'tidak-hadir'
+
+            if (!name || !greeting || !attendance) {
+                window.showMessageModal("Harap lengkapi semua kolom: Nama, Ucapan, dan Konfirmasi Kehadiran.");
+                return;
+            }
+            
+            const submitButton = form.querySelector('button[type="submit"]');
+            const originalText = submitButton.textContent;
+            submitButton.disabled = true;
+            submitButton.textContent = 'Mengirim...';
+
+            try {
+                const collectionPath = `/artifacts/${appId}/public/data/wedding_greetings`;
+                
+                await addDoc(collection(db, collectionPath), {
+                    name,
+                    greeting,
+                    attendance,
+                    timestamp: serverTimestamp(),
+                    userId,
+                });
+
+                form.reset();
+                window.showMessageModal("Ucapan dan RSVP Anda telah terkirim! Terima kasih.");
+
+            } catch (error) {
+                console.error("Error adding document:", error);
+                window.showMessageModal("Gagal mengirim ucapan. Silakan coba lagi.");
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = originalText;
+            }
+        };
+
+        // Attach submit function to the window for access in the HTML form
+        window.submitGreeting = window.submitGreeting;
+        
+        // Start initialization
+        window.initFirebase();
+    </script>
+    
+    <!-- Custom Tailwind Configuration for Dusty Blue -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'dusty-blue': {
+                            50: '#F0F8FF',
+                            100: '#E6F3FF',
+                            200: '#C0E0FF',
+                            300: '#9AD0FF',
+                            400: '#72B0E8',
+                            500: '#6A8EAE', // The main Dusty Blue
+                            600: '#5A789A',
+                            700: '#4A6286',
+                            800: '#3B4D72',
+                            900: '#2B385D',
+                            950: '#1C2449',
+                        },
+                    },
+                    fontFamily: {
+                        'inter': ['Inter', 'sans-serif'],
+                        'serif-elegant': ['Playfair Display', 'serif'], // Elegant serif for headings
+                        'sans-elegant': ['Montserrat', 'sans-serif'], // Clean sans for body
+                    },
+                }
+            }
+        }
+    </script>
+
+    <!-- Custom CSS for Parallax and Scroll Effects -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Montserrat:ital,wght@0,100..900;1,100..900&family=Inter:wght@100..900&display=swap');
+
+        /* Set default font */
+        body {
+            font-family: 'Montserrat', sans-serif;
+            scroll-behavior: smooth;
+        }
+
+        h1, h2, h3 {
+            font-family: 'Playfair Display', serif;
+        }
+
+        /* Smooth Transition for all elements */
+        * {
+            transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* Custom Parallax Effect for the Hero Image */
+        .parallax-hero {
+            background-image: url('https://lh3.googleusercontent.com/d/1dhVstuPH7zxT0oUVJa7cpNo22diqd0p7');
+            background-attachment: fixed;
+            background-position: center;
+            background-repeat: no-repeat;
+            background-size: cover;
+            /* Ensure fixed attachment works on mobile - often requires a fallback */
+            /* For better mobile performance, we often use CSS transforms in JS instead of background-attachment: fixed */
+        }
+        
+        .animated-section.hidden {
+            opacity: 0;
+            transform: translateY(20px);
+        }
+        
+        .animated-section.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        /* Custom scrollbar for elegance (optional) */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #aaa;
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #555;
+        }
+
+        /* Ensure smooth scroll for navigation */
+        html {
+            scroll-behavior: smooth;
+        }
+
+        /* Custom Modal Overlay */
+        .modal-overlay {
+            background-color: rgba(0, 0, 0, 0.7);
+        }
+
+        /* Countdown Style */
+        .countdown-box {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Custom Parallax using JS for better control */
+        .parallax-element {
+            will-change: transform;
+        }
+
+    </style>
+    <!-- Font Awesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+</head>
+
+<body class="bg-dusty-blue-50 text-dusty-blue-950 min-h-screen">
+
+    <!-- 1. COVER / WELCOME MODAL -->
+    <div id="cover-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-white modal-overlay">
+        <div class="p-8 text-center max-w-sm mx-auto">
+            <h1 class="text-3xl font-serif-elegant mb-2 text-dusty-blue-700">The Wedding Of</h1>
+            <p class="text-6xl font-serif-elegant font-bold text-dusty-blue-950 mb-6">Avifah & Gafur</p>
+            <p class="text-sm text-gray-500 mb-8">Kepada Yth. Bapak/Ibu/Saudara/i:</p>
+            
+            <!-- Placeholder for Guest Name (if sent via URL parameter) -->
+            <p id="guest-name" class="text-xl font-sans-elegant font-semibold text-dusty-blue-500 mb-8">Tamu Undangan</p>
+
+            <button onclick="openInvitation()" class="bg-dusty-blue-500 hover:bg-dusty-blue-600 text-white font-sans-elegant font-bold py-3 px-8 rounded-full shadow-lg transition duration-300 ease-in-out transform hover:scale-105">
+                <i class="fas fa-envelope-open mr-2"></i> Buka Undangan
+            </button>
+        </div>
+    </div>
+
+    <!-- 2. BGM AUDIO ELEMENT & CONTROL -->
+    <!-- NOTE: YouTube links cannot be streamed directly. The user should replace this with a direct MP3/OGG link. -->
+    <audio id="background-music" loop preload="auto">
+        <!-- Placeholder Audio Source -->
+        <source src="PLACEHOLDER_MUSIC_URL.mp3" type="audio/mpeg">
+        <source src="PLACEHOLDER_MUSIC_URL.ogg" type="audio/ogg">
+        <!-- User provided YouTube link: https://www.youtube.com/watch?v=1WCIrw85zbQ -->
+        <!-- Add a comment to guide the user -->
+        <!-- Silakan ganti 'PLACEHOLDER_MUSIC_URL.mp3' dengan tautan musik langsung Anda. -->
+        Your browser does not support the audio element.
+    </audio>
+
+    <button id="music-control" onclick="toggleMusic()" class="fixed bottom-20 right-4 z-40 w-12 h-12 bg-dusty-blue-500 text-white rounded-full shadow-xl flex items-center justify-center transition duration-300 hover:bg-dusty-blue-700">
+        <i class="fas fa-volume-up" id="music-icon"></i>
+    </button>
+    <!-- Tombol untuk navigasi ke RSVP/Ucapan -->
+    <a href="#rsvp-section" class="fixed bottom-4 right-4 z-40 w-12 h-12 bg-dusty-blue-500 text-white rounded-full shadow-xl flex items-center justify-center transition duration-300 hover:bg-dusty-blue-700">
+        <i class="fas fa-comments"></i>
+    </a>
+
+    <!-- 3. MAIN CONTENT -->
+    <main id="main-content" class="opacity-0">
+        
+        <!-- SECTION 1: HERO & OPENING QUOTE -->
+        <section id="hero-section" class="parallax-hero min-h-screen flex items-center justify-center text-center text-white bg-cover bg-center" style="height: 100vh;">
+            <div class="bg-black/50 p-8 rounded-lg max-w-lg mx-auto animated-section">
+                <p class="text-xl font-sans-elegant mb-2 tracking-widest">Undangan Pernikahan</p>
+                <h1 class="text-7xl md:text-8xl font-serif-elegant font-bold">Avifah & Gafur</h1>
+                <div class="mt-4 text-sm font-sans-elegant">
+                    <p>14 | 12 | 2025</p>
+                    <a href="#details-section" class="mt-6 inline-block text-sm border border-white px-6 py-2 rounded-full hover:bg-white hover:text-dusty-blue-500 transition duration-300">Lihat Detail Acara</a>
+                </div>
+            </div>
+        </section>
+
+        <section class="py-16 md:py-24 px-4 text-center animated-section">
+            <h2 class="text-2xl md:text-3xl font-serif-elegant text-dusty-blue-500 mb-8">Ya Allah, sempurnakanlah kebahagiaan kami</h2>
+            <p class="max-w-xl mx-auto text-gray-700 leading-relaxed italic">
+                “yaaaaa”
+            </p>
+            <p class="mt-4 text-sm text-dusty-blue-600 font-semibold">QS. Ar-Rum: 21</p>
+        </section>
+
+        <!-- SECTION 2: COUPLE NAMES & INFO -->
+        <section class="py-16 md:py-24 bg-white px-4 text-center animated-section">
+            <div class="max-w-4xl mx-auto">
+                <h2 class="text-3xl md:text-5xl font-serif-elegant text-dusty-blue-700 mb-12">Mempelai</h2>
+                
+                <!-- Couple Cards -->
+                <div class="flex flex-col md:flex-row justify-center items-center space-y-12 md:space-y-0 md:space-x-16">
+                    
+                    <!-- Bride -->
+                    <div class="w-full md:w-1/2 p-4">
+                        <p class="text-4xl md:text-5xl font-serif-elegant font-bold text-dusty-blue-950 mb-2">Avifah Fatma Sari</p>
+                        <p class="text-base text-gray-600 mb-4">Putri dari Bapak/Ibu: [Nama Ayah] & [Nama Ibu]</p>
+                    </div>
+
+                    <div class="text-5xl font-serif-elegant text-dusty-blue-500">&</div>
+                    
+                    <!-- Groom -->
+                    <div class="w-full md:w-1/2 p-4">
+                        <p class="text-4xl md:text-5xl font-serif-elegant font-bold text-dusty-blue-950 mb-2">Mukhammad Abdul Gafur</p>
+                        <p class="text-base text-gray-600 mb-4">Putra dari Bapak/Ibu: [Nama Ayah] & [Nama Ibu]</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 3: COUNTDOWN TIMER -->
+        <section class="py-16 md:py-24 px-4 text-center bg-dusty-blue-100 animated-section">
+            <h2 class="text-3xl font-serif-elegant text-dusty-blue-700 mb-8">Menghitung Hari Bahagia</h2>
+            <div id="countdown" class="flex justify-center space-x-4 md:space-x-8 max-w-2xl mx-auto">
+                <!-- Countdown boxes will be populated by JS -->
+            </div>
+        </section>
+
+        <!-- SECTION 4: WEDDING DETAILS (AKAD & RESEPSI) -->
+        <section id="details-section" class="py-16 md:py-24 px-4 text-center animated-section">
+            <h2 class="text-3xl md:text-5xl font-serif-elegant text-dusty-blue-700 mb-12">Waktu & Tempat</h2>
+
+            <div class="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
+                
+                <!-- Event Card: Akad Nikah -->
+                <div class="p-6 md:p-10 bg-white shadow-xl rounded-xl border-t-4 border-dusty-blue-500 hover:shadow-2xl transition duration-300 countdown-box">
+                    <i class="fas fa-ring text-4xl text-dusty-blue-500 mb-4"></i>
+                    <h3 class="text-2xl font-serif-elegant font-semibold text-dusty-blue-950 mb-4">Akad Nikah</h3>
+                    <p class="text-lg font-bold text-gray-700">Minggu, 14 Desember 2025</p>
+                    <p class="text-lg text-dusty-blue-500 mb-4">Pukul 10:10 WIB</p>
+                    <p class="text-gray-600">Lokasi:</p>
+                    <p class="text-gray-800 font-sans-elegant font-medium">Rumah</p>
+                </div>
+                
+                <!-- Event Card: Resepsi -->
+                <div class="p-6 md:p-10 bg-white shadow-xl rounded-xl border-t-4 border-dusty-blue-500 hover:shadow-2xl transition duration-300 countdown-box">
+                    <i class="fas fa-hand-holding-heart text-4xl text-dusty-blue-500 mb-4"></i>
+                    <h3 class="text-2xl font-serif-elegant font-semibold text-dusty-blue-950 mb-4">Resepsi Pernikahan</h3>
+                    <p class="text-lg font-bold text-gray-700">Minggu, 14 Desember 2025</p>
+                    <p class="text-lg text-dusty-blue-500 mb-4">Pukul 10:00 WIB - Selesai</p>
+                    <p class="text-gray-600">Lokasi:</p>
+                    <p class="text-gray-800 font-sans-elegant font-medium">Dsn. Kebanan, Ds. Ploso RT/RW 02/04, Kec. Mojo Kab. Kediri</p>
+                    <a href="#maps-section" class="mt-4 inline-block text-sm bg-dusty-blue-500 text-white px-6 py-2 rounded-full hover:bg-dusty-blue-600 transition duration-300">Lihat Lokasi</a>
+                </div>
+            </div>
+        </section>
+        
+        <!-- SECTION 5: LOVE STORY -->
+        <section class="py-16 md:py-24 px-4 text-center bg-dusty-blue-100 animated-section">
+            <h2 class="text-3xl md:text-5xl font-serif-elegant text-dusty-blue-700 mb-12">Cerita Cinta Kami</h2>
+            <div class="max-w-2xl mx-auto text-gray-700 leading-relaxed">
+                <p>"nganuuuuuu"</p>
+                <!-- NOTE: The story is very short, I'll keep it as provided. -->
+            </div>
+        </section>
+
+        <!-- SECTION 6: GALLERY -->
+        <section class="py-16 md:py-24 px-4 animated-section">
+            <h2 class="text-3xl md:text-5xl font-serif-elegant text-dusty-blue-700 text-center mb-12">Galeri Momen</h2>
+            <div class="max-w-4xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <!-- Image 1 -->
+                <img src="https://lh3.googleusercontent.com/d/1u3LiyFt_pMkGJPOgoXUjxXpgwtCZ8of1" alt="Foto Pasangan 1" class="w-full h-auto object-cover rounded-lg shadow-lg hover:shadow-xl transform hover:scale-[1.02] transition duration-300 parallax-element" data-speed="0.8" loading="lazy">
+                <!-- Image 2 -->
+                <img src="https://lh3.googleusercontent.com/d/1wCZwCMOVJaABCsu39nKMo0f-vvuMiK5n" alt="Foto Pasangan 2" class="w-full h-auto object-cover rounded-lg shadow-lg hover:shadow-xl transform hover:scale-[1.02] transition duration-300 parallax-element" data-speed="1.2" loading="lazy">
+                <!-- Image 3 -->
+                <img src="https://lh3.googleusercontent.com/d/15njnITN--pBK6uQQe0QrUc1UHHibfwBZ" alt="Foto Pasangan 3" class="w-full h-auto object-cover rounded-lg shadow-lg hover:shadow-xl transform hover:scale-[1.02] transition duration-300 parallax-element" data-speed="0.9" loading="lazy">
+                <!-- Image 4 (Repeating for a fuller look as requested 6, but only 3 provided) -->
+                <img src="https://lh3.googleusercontent.com/d/1u3LiyFt_pMkGJPOgoXUjxXpgwtCZ8of1" alt="Foto Pasangan 4" class="w-full h-auto object-cover rounded-lg shadow-lg hover:shadow-xl transform hover:scale-[1.02] transition duration-300 parallax-element" data-speed="1.1" loading="lazy">
+                <!-- Image 5 (Repeating) -->
+                <img src="https://lh3.googleusercontent.com/d/1wCZwCMOVJaABCsu39nKMo0f-vvuMiK5n" alt="Foto Pasangan 5" class="w-full h-auto object-cover rounded-lg shadow-lg hover:shadow-xl transform hover:scale-[1.02] transition duration-300 parallax-element" data-speed="0.7" loading="lazy">
+                <!-- Image 6 (Repeating) -->
+                <img src="https://lh3.googleusercontent.com/d/15njnITN--pBK6uQQe0QrUc1UHHibfwBZ" alt="Foto Pasangan 6" class="w-full h-auto object-cover rounded-lg shadow-lg hover:shadow-xl transform hover:scale-[1.02] transition duration-300 parallax-element" data-speed="1.3" loading="lazy">
+            </div>
+        </section>
+
+        <!-- SECTION 7: WEDDING GIFT -->
+        <section class="py-16 md:py-24 px-4 text-center bg-dusty-blue-100 animated-section">
+            <h2 class="text-3xl font-serif-elegant text-dusty-blue-700 mb-8">Hadiah Pernikahan</h2>
+            <div class="max-w-xl mx-auto text-gray-700 leading-relaxed p-6 bg-white rounded-xl shadow-lg border-t-4 border-dusty-blue-500">
+                <p class="mb-4">Doa restu Anda merupakan hadiah yang tak ternilai. Namun, jika Anda ingin memberikan tanda kasih, dapat melalui rekening berikut:</p>
+                
+                <div class="space-y-4">
+                    <!-- Bank Transfer -->
+                    <div class="border p-4 rounded-lg bg-dusty-blue-50/50">
+                        <p class="font-bold text-dusty-blue-950">BANK BSI (Mukhammad Abdul Gafur)</p>
+                        <p class="text-2xl font-mono font-semibold my-2">085694065631</p>
+                        <button onclick="copyToClipboard('085694065631')" class="text-sm text-dusty-blue-500 hover:text-dusty-blue-700 font-medium">
+                            <i class="fas fa-copy mr-1"></i> Salin Nomor Rekening
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 8: RSVP & GREETINGS (FIRESTORE) -->
+        <section id="rsvp-section" class="py-16 md:py-24 px-4 animated-section">
+            <div class="max-w-4xl mx-auto">
+                <h2 class="text-3xl md:text-5xl font-serif-elegant text-dusty-blue-700 text-center mb-12">Konfirmasi Kehadiran & Ucapan</h2>
+                
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    <!-- RSVP Form -->
+                    <div class="p-6 bg-white rounded-xl shadow-lg h-full">
+                        <form onsubmit="return submitGreeting(event)">
+                            <div class="mb-4">
+                                <label for="name" class="block text-sm font-medium text-gray-700 mb-1">Nama Anda</label>
+                                <input type="text" id="name" name="name" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-dusty-blue-500 focus:border-dusty-blue-500">
+                            </div>
+                            
+                            <div class="mb-4">
+                                <label for="attendance" class="block text-sm font-medium text-gray-700 mb-1">Konfirmasi Kehadiran</label>
+                                <select id="attendance" name="attendance" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-dusty-blue-500 focus:border-dusty-blue-500 bg-white">
+                                    <option value="" disabled selected>Pilih...</option>
+                                    <option value="hadir">Insya Allah Hadir</option>
+                                    <option value="tidak-hadir">Mohon Maaf Tidak Hadir</option>
+                                </select>
+                            </div>
+
+                            <div class="mb-4">
+                                <label for="greeting" class="block text-sm font-medium text-gray-700 mb-1">Ucapan / Doa Terbaik</label>
+                                <textarea id="greeting" name="greeting" rows="4" required class="w-full p-3 border border-gray-300 rounded-lg focus:ring-dusty-blue-500 focus:border-dusty-blue-500"></textarea>
+                            </div>
+                            
+                            <button type="submit" class="w-full bg-dusty-blue-500 hover:bg-dusty-blue-600 text-white font-bold py-3 rounded-lg shadow-md transition duration-300">
+                                <i class="fas fa-paper-plane mr-2"></i> Kirim Ucapan
+                            </button>
+                        </form>
+                    </div>
+
+                    <!-- Greetings List -->
+                    <div class="p-6 bg-dusty-blue-50 rounded-xl shadow-lg overflow-y-auto max-h-[500px]">
+                        <h3 class="text-xl font-serif-elegant font-semibold text-dusty-blue-950 mb-4 border-b pb-2">Daftar Ucapan</h3>
+                        <div id="greetings-list" class="space-y-4">
+                            <!-- Greetings will be rendered here by JS -->
+                            <p class="text-center text-gray-500">Memuat ucapan...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- SECTION 9: GOOGLE MAPS -->
+        <section id="maps-section" class="py-16 md:py-24 px-4 text-center bg-dusty-blue-100 animated-section">
+            <h2 class="text-3xl font-serif-elegant text-dusty-blue-700 mb-8">Peta Lokasi Resepsi</h2>
+            <p class="mb-6 text-gray-700 max-w-2xl mx-auto">
+                Dsn. Kebanan, Ds. Ploso RT/RW 02/04, Kec. Mojo Kab. Kediri
+            </p>
+            <div class="max-w-4xl mx-auto rounded-xl overflow-hidden shadow-2xl border-4 border-dusty-blue-500">
+                <!-- Google Maps Embed -->
+                <!-- NOTE: Ganti link di bawah dengan peta embed yang valid dari Google Maps. -->
+                <iframe 
+                    src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d31613.62629479361!2d112.016335!3d-7.874135!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x2e786b5b5c96b797%3A0x6b772b1442c7f5c2!2sMojo%2C%20Kediri%20Regency%2C%20East%20Java!5e0!3m2!1sen!2sid!4m6!3m5!1s0x2e786b5b5c96b797%3a0x6b772b1442c7f5c2!2sMojo%2C%20Kediri%20Regency%2C%20East%20Java!4m0!3e0!5m1!1e2" 
+                    width="100%" 
+                    height="450" 
+                    style="border:0;" 
+                    allowfullscreen="" 
+                    loading="lazy" 
+                    referrerpolicy="no-referrer-when-downgrade">
+                </iframe>
+            </div>
+            <a href="https://maps.app.goo.gl/YourActualGoogleMapsLink" target="_blank" class="mt-6 inline-block bg-dusty-blue-500 hover:bg-dusty-blue-600 text-white font-bold py-3 px-8 rounded-full shadow-lg transition duration-300 transform hover:scale-105">
+                <i class="fas fa-map-marked-alt mr-2"></i> Buka di Google Maps
+            </a>
+        </section>
+
+        <!-- FOOTER -->
+        <footer class="py-10 text-center bg-dusty-blue-950 text-dusty-blue-200">
+            <p class="text-sm mb-2">Terima kasih atas doa restu Anda.</p>
+            <p class="text-3xl font-serif-elegant font-semibold">Avifah & Gafur</p>
+            <p class="text-xs mt-4 opacity-75">#GafurAvifahForever</p>
+            <!-- Show the user ID for debugging/sharing -->
+            <p class="text-xs mt-2 opacity-50">App ID: <span id="display-app-id">...</span> | User ID: <span id="display-user-id">...</span></p>
+        </footer>
+
+    </main>
+
+    <!-- Generic Modal for Messages (replaces alert()) -->
+    <div id="message-modal" class="fixed inset-0 z-[60] hidden items-center justify-center modal-overlay">
+        <div class="bg-white p-6 rounded-lg shadow-2xl max-w-xs mx-4 text-center">
+            <p id="modal-message" class="text-gray-800 mb-4"></p>
+            <button onclick="closeMessageModal()" class="bg-dusty-blue-500 text-white py-2 px-6 rounded-lg hover:bg-dusty-blue-600">
+                OK
+            </button>
+        </div>
+    </div>
+
+
+    <!-- JAVASCRIPT LOGIC -->
+    <script>
+        // --- CONSTANTS & DATA ---
+        const WEDDING_DATE = new Date("2025-12-14T10:10:00").getTime();
+        const mainContent = document.getElementById('main-content');
+        const coverModal = document.getElementById('cover-modal');
+        const audio = document.getElementById('background-music');
+        const musicIcon = document.getElementById('music-icon');
+        const urlParams = new URLSearchParams(window.location.search);
+        const invitedGuest = urlParams.get('to') || 'Tamu Undangan';
+        
+        // --- INITIAL SETUP ---
+        document.getElementById('guest-name').textContent = invitedGuest;
+        document.getElementById('display-app-id').textContent = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        // User ID will be updated after Firebase auth
+
+        // Function to update the User ID display after Firebase is ready
+        window.updateUserIdDisplay = () => {
+            const authInstance = window.auth;
+            const userId = authInstance?.currentUser?.uid || window.userId || 'N/A';
+            document.getElementById('display-user-id').textContent = userId.substring(0, 8) + '...';
+        };
+
+        // --- CORE UI FUNCTIONS ---
+
+        function openInvitation() {
+            // 1. Close Cover
+            coverModal.classList.add('animate-out', 'fade-out');
+            setTimeout(() => {
+                coverModal.style.display = 'none';
+                mainContent.classList.remove('opacity-0');
+                mainContent.classList.add('opacity-100');
+            }, 300); 
+
+            // 2. Play Music (Attempt)
+            try {
+                audio.volume = 0.5; // Set a default volume
+                audio.play().catch(e => {
+                    console.log("Autoplay prevented:", e);
+                    // On most browsers, this will fail. The user can start it manually.
+                });
+            } catch (e) {
+                console.error("Audio error:", e);
+            }
+
+            // 3. Enable Scroll Listeners
+            window.addEventListener('scroll', handleScroll);
+            handleScroll(); // Run once to check initial visibility
+        }
+
+        function toggleMusic() {
+            if (audio.paused) {
+                audio.play().then(() => {
+                    musicIcon.classList.remove('fa-volume-mute');
+                    musicIcon.classList.add('fa-volume-up');
+                }).catch(e => {
+                    console.error("Music play failed:", e);
+                    showMessageModal("Gagal memutar musik. Mungkin diblokir oleh browser.");
+                });
+            } else {
+                audio.pause();
+                musicIcon.classList.remove('fa-volume-up');
+                musicIcon.classList.add('fa-volume-mute');
+            }
+        }
+
+        // --- ANIMATION / SCROLL LOGIC ---
+
+        // Scroll Animation Logic
+        function checkVisibility() {
+            const animatedElements = document.querySelectorAll('.animated-section');
+            animatedElements.forEach(el => {
+                const rect = el.getBoundingClientRect();
+                const isVisible = (rect.top <= (window.innerHeight - 100)) && (rect.bottom >= 0);
+                if (isVisible) {
+                    el.classList.add('visible');
+                    el.classList.remove('hidden');
+                }
+            });
+        }
+        
+        // Parallax Logic (Light effect on gallery images)
+        function applyParallax() {
+            const scrollPosition = window.scrollY;
+            const parallaxElements = document.querySelectorAll('.parallax-element');
+
+            parallaxElements.forEach(el => {
+                const speed = parseFloat(el.getAttribute('data-speed')) || 1;
+                const yOffset = -(scrollPosition * (0.05 * speed)); // Small, subtle movement
+                el.style.transform = `translateY(${yOffset}px)`;
+            });
+        }
+
+        function handleScroll() {
+            checkVisibility();
+            applyParallax();
+        }
+
+        // --- UTILITY FUNCTIONS ---
+
+        // Countdown Timer
+        function updateCountdown() {
+            const now = new Date().getTime();
+            const distance = WEDDING_DATE - now;
+
+            const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+            const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+            const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((distance % (1000 * 60)) / 1000);
+
+            const countdownElement = document.getElementById('countdown');
+            if (distance < 0) {
+                countdownElement.innerHTML = `<p class="text-2xl text-dusty-blue-950 font-bold">Acara sedang berlangsung. Selamat!</p>`;
+                clearInterval(window.countdownInterval);
+                return;
+            }
+
+            const formatBox = (value, unit) => `
+                <div class="countdown-box p-4 bg-white rounded-xl shadow-lg w-1/4">
+                    <p class="text-4xl md:text-5xl font-serif-elegant font-bold text-dusty-blue-500">${String(value).padStart(2, '0')}</p>
+                    <p class="text-sm mt-1 text-gray-600">${unit}</p>
+                </div>
+            `;
+
+            countdownElement.innerHTML = 
+                formatBox(days, 'Hari') +
+                formatBox(hours, 'Jam') +
+                formatBox(minutes, 'Menit') +
+                formatBox(seconds, 'Detik');
+        }
+
+        // Start countdown immediately
+        window.countdownInterval = setInterval(updateCountdown, 1000);
+        updateCountdown();
+
+        // Message Modal (Replaces alert/confirm)
+        window.showMessageModal = (message) => {
+            document.getElementById('modal-message').textContent = message;
+            document.getElementById('message-modal').classList.remove('hidden');
+            document.getElementById('message-modal').classList.add('flex');
+        };
+
+        window.closeMessageModal = () => {
+            document.getElementById('message-modal').classList.add('hidden');
+            document.getElementById('message-modal').classList.remove('flex');
+        };
+        
+        // Copy to Clipboard
+        function copyToClipboard(text) {
+            try {
+                // Use execCommand('copy') as it's more reliable in iframes
+                const el = document.createElement('textarea');
+                el.value = text;
+                document.body.appendChild(el);
+                el.select();
+                document.execCommand('copy');
+                document.body.removeChild(el);
+                showMessageModal("Nomor rekening berhasil disalin: " + text);
+            } catch (err) {
+                console.error('Failed to copy text: ', err);
+                showMessageModal("Gagal menyalin nomor rekening.");
+            }
+        }
+
+        // --- FIRESTORE RENDERER ---
+
+        window.renderGreetings = (greetings) => {
+            const listElement = document.getElementById('greetings-list');
+            listElement.innerHTML = '';
+            
+            if (greetings.length === 0) {
+                listElement.innerHTML = `<p class="text-center text-gray-500 italic">Belum ada ucapan. Jadilah yang pertama!</p>`;
+                return;
+            }
+
+            greetings.forEach(greeting => {
+                const date = greeting.timestamp ? new Date(greeting.timestamp.seconds * 1000).toLocaleDateString('id-ID', {
+                    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+                }) : 'Baru saja';
+
+                const statusClass = greeting.attendance === 'hadir' ? 'text-green-600 bg-green-100' : 'text-red-600 bg-red-100';
+                const statusText = greeting.attendance === 'hadir' ? 'Hadir' : 'Tidak Hadir';
+
+                const card = document.createElement('div');
+                card.className = 'p-4 border border-dusty-blue-200 rounded-lg bg-white shadow-sm';
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-2">
+                        <p class="font-bold text-lg text-dusty-blue-950">${greeting.name}</p>
+                        <span class="text-xs font-semibold px-2 py-0.5 rounded-full ${statusClass}">${statusText}</span>
+                    </div>
+                    <p class="text-gray-700 italic leading-relaxed mb-2">${greeting.greeting}</p>
+                    <p class="text-xs text-gray-500 text-right">${date}</p>
+                `;
+                listElement.appendChild(card);
+            });
+
+            // Update user ID display once data starts loading
+            window.updateUserIdDisplay();
+        };
+
+        // Initialize animation system
+        document.querySelectorAll('.animated-section').forEach(el => el.classList.add('hidden'));
+        window.onload = () => {
+             // Delay to ensure Tailwind classes are processed
+             setTimeout(() => {
+                checkVisibility();
+                // If the cover modal is hidden (e.g., after initial load in canvas preview), 
+                // ensure the main content is visible and listeners are active.
+                if (coverModal.style.display === 'none') {
+                    mainContent.classList.remove('opacity-0');
+                    mainContent.classList.add('opacity-100');
+                    window.addEventListener('scroll', handleScroll);
+                }
+             }, 100);
+        };
+    </script>
+</body>
+</html>
